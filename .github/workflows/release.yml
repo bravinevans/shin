@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies and GitHub CLI
+        run: |
+          pacman -Syu --noconfirm --needed rust pacman openssl pkgconf base-devel git sudo github-cli
+
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Static Safety Audit
+        run: |
+          if grep -rnE -- '--force|--overwrite|--noconfirm|todo!|unimplemented!|panic!' src/; then
+            echo "Forbidden flag or panic macro detected!"
+            exit 1
+          fi
+
+      - name: Verify tag matches PKGBUILD pkgver
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(grep -E '^pkgver=' packaging/PKGBUILD | cut -d'=' -f2)"
+          echo "Tag version: $TAG_VER | PKGBUILD pkgver: $PKG_VER"
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Mismatch between git tag ($GITHUB_REF_NAME) and packaging/PKGBUILD pkgver ($PKG_VER)"
+            exit 1
+          fi
+
+      - name: Build Arch package with makepkg
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging' && makepkg -s --noconfirm"
+
+      - name: Generate SHA-256 checksum and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd packaging
+          TAG="$GITHUB_REF_NAME"
+          PKG_FILE="$(ls shin-[0-9]*-x86_64.pkg.tar.zst | head -n 1)"
+          if [ -z "$PKG_FILE" ]; then
+            echo "Built .pkg.tar.zst package not found!"
+            exit 1
+          fi
+          SHA_FILE="${PKG_FILE}.sha256"
+          sha256sum "$PKG_FILE" > "$SHA_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$PKG_FILE" "$SHA_FILE" --clobber
+          else
+            gh release create "$TAG" "$PKG_FILE" "$SHA_FILE" \
+              --title "shin $TAG" \
+              --generate-notes
+          fi

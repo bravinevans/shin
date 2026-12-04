@@ -36,7 +36,8 @@ flowchart TD
 shin/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml          # Arch Linux CI workflow (cargo check, clippy, safety audit)
+│       ├── ci.yml          # Arch Linux CI workflow (cargo check, clippy, safety audit)
+│       └── release.yml     # Automated Arch .pkg.tar.zst build & GitHub Release on v* tags
 ├── Cargo.toml              # Rust dependencies (alpm, tokio, reqwest, clap, nix, serde, toml)
 ├── Cargo.lock              # Locked dependency graph for reproducible builds
 ├── LICENSE                 # MIT License
