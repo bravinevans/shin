@@ -8,6 +8,7 @@ url="https://github.com/bravinevans/shin"
 license=('MIT')
 depends=('pacman' 'git' 'sudo' 'openssl' 'base-devel')
 makedepends=('cargo')
+options=('!lto')
 source=("${pkgname}::git+https://github.com/bravinevans/shin.git")
 sha256sums=('SKIP')
 
