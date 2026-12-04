@@ -60,22 +60,32 @@ shin/
 
 ## Setup & Installation Guide
 
-### Prerequisites
-Ensure base build tools, OpenSSL, and `pacman` headers are installed on Arch Linux:
+### Option 1: Install Prebuilt Arch Package (Fastest)
+Install the signed/checksummed `x86_64` release directly via `pacman`:
 ```bash
-sudo pacman -S --needed base-devel rust git openssl pacman
+sudo pacman -U [https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst](https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst)
 ```
 
-### Option 1: Build & Install via Arch `makepkg` (Recommended)
+*(Optional)* Download and verify the SHA-256 checksum first:
 ```bash
-git clone https://github.com/bravinevans/shin.git
+curl -LO [https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst](https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst)
+curl -LO [https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst.sha256](https://github.com/bravinevans/shin/releases/download/v1.1.3/shin-1.1.3-1-x86_64.pkg.tar.zst.sha256)
+sha256sum -c shin-1.1.3-1-x86_64.pkg.tar.zst.sha256
+sudo pacman -U shin-1.1.3-1-x86_64.pkg.tar.zst
+```
+
+### Option 2: Build & Install via Arch `makepkg`
+Ensure base build tools, OpenSSL, and `pacman` headers are installed:
+```bash
+sudo pacman -S --needed base-devel rust git openssl pacman
+git clone [https://github.com/bravinevans/shin.git](https://github.com/bravinevans/shin.git)
 cd shin/packaging
 makepkg -si
 ```
 
-### Option 2: Build from Source Manually
+### Option 3: Build from Source Manually
 ```bash
-git clone https://github.com/bravinevans/shin.git
+git clone [https://github.com/bravinevans/shin.git](https://github.com/bravinevans/shin.git)
 cd shin
 cargo build --release --locked
 sudo install -Dm755 target/release/shin /usr/bin/shin
