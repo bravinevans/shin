@@ -68,14 +68,14 @@ sudo pacman -S --needed base-devel rust git openssl pacman
 
 ### Option 1: Build & Install via Arch `makepkg` (Recommended)
 ```bash
-git clone [https://github.com/bravinevans/shin.git](https://github.com/bravinevans/shin.git)
+git clone https://github.com/bravinevans/shin.git
 cd shin/packaging
 makepkg -si
 ```
 
 ### Option 2: Build from Source Manually
 ```bash
-git clone [https://github.com/bravinevans/shin.git](https://github.com/bravinevans/shin.git)
+git clone https://github.com/bravinevans/shin.git
 cd shin
 cargo build --release --locked
 sudo install -Dm755 target/release/shin /usr/bin/shin
