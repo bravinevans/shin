@@ -1,0 +1,161 @@
+use crate::config::log_event;
+use crate::resolve::InstallPlan;
+use crate::trust::review_aur_pkgbuild;
+use anyhow::{bail, Context, Result};
+use nix::unistd::Uid;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+pub fn aur_build_dir(pkg_name: &str) -> Result<PathBuf> {
+    let home = env::var("HOME").context("HOME environment variable is not set")?;
+    let dir = PathBuf::from(home)
+        .join(".cache")
+        .join("shin")
+        .join("build")
+        .join(pkg_name);
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("Failed to create build directory {}", dir.display()))?;
+    Ok(dir)
+}
+
+pub fn install_binary_packages(pkgs: &[String]) -> Result<()> {
+    if pkgs.is_empty() {
+        return Ok(());
+    }
+
+    let mut cmd = if Uid::effective().is_root() {
+        let mut c = Command::new("pacman");
+        c.arg("-S").args(pkgs);
+        c
+    } else {
+        let mut c = Command::new("sudo");
+        c.arg("pacman").arg("-S").args(pkgs);
+        c
+    };
+
+    let status = cmd
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .context("Failed to execute pacman -S")?;
+
+    if !status.success() {
+        bail!("pacman -S failed for packages: {}", pkgs.join(", "));
+    }
+
+    let _ = log_event("INSTALL", &format!("Installed binary packages: {}", pkgs.join(", ")));
+    Ok(())
+}
+
+pub fn build_and_install_aur(pkg_name: &str, skip_review: bool) -> Result<()> {
+    if Uid::effective().is_root() {
+        bail!("Refusing to build AUR package '{}' as root. Run shin as a normal user.", pkg_name);
+    }
+
+    if !skip_review && !review_aur_pkgbuild(pkg_name, "", None)? {
+        println!("Aborted: PKGBUILD review rejected for '{}'.", pkg_name);
+        return Ok(());
+    }
+
+    let build_dir = aur_build_dir(pkg_name)?;
+    let git_dir = build_dir.join(".git");
+    let repo_url = format!("https://aur.archlinux.org/{}.git", pkg_name);
+
+    if git_dir.exists() {
+        println!("shin: updating cached AUR repo in {}...", build_dir.display());
+        let status = Command::new("git")
+            .args(["pull", "--ff-only"])
+            .current_dir(&build_dir)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .context("Failed to execute git pull for AUR repository")?;
+        if !status.success() {
+            bail!("git pull failed for AUR package '{}'", pkg_name);
+        }
+    } else {
+        if build_dir.exists() {
+            fs::remove_dir_all(&build_dir)?;
+        }
+        println!("shin: cloning {} into {}...", repo_url, build_dir.display());
+        let status = Command::new("git")
+            .args(["clone", &repo_url])
+            .arg(&build_dir)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .context("Failed to execute git clone for AUR repository")?;
+        if !status.success() {
+            bail!("git clone failed for AUR package '{}'", pkg_name);
+        }
+    }
+
+    println!("shin: building and installing '{}' with makepkg -si...", pkg_name);
+    let status = Command::new("makepkg")
+        .args(["-si"])
+        .current_dir(&build_dir)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .context("Failed to execute makepkg -si")?;
+
+    if !status.success() {
+        bail!("makepkg -si failed for AUR package '{}'", pkg_name);
+    }
+
+    let _ = log_event("INSTALL_AUR", &format!("Built and installed AUR package '{}'", pkg_name));
+    Ok(())
+}
+
+pub fn execute_install_plan(plan: &InstallPlan) -> Result<()> {
+    if plan.binary_targets.is_empty() && plan.aur_targets.is_empty() && plan.skipped_targets.is_empty() {
+        return Ok(());
+    }
+
+    if !plan.binary_targets.is_empty() {
+        let bin_names: Vec<String> = plan
+            .binary_targets
+            .iter()
+            .map(|c| format!("{}/{}", c.repo_name, c.name))
+            .collect();
+        install_binary_packages(&bin_names)?;
+    }
+
+    for aur_pkg in &plan.aur_targets {
+        build_and_install_aur(&aur_pkg.name, false)?;
+    }
+
+    Ok(())
+}
+
+pub fn remove_package(pkg_name: &str) -> Result<()> {
+    let mut cmd = if Uid::effective().is_root() {
+        let mut c = Command::new("pacman");
+        c.args(["-Rns", pkg_name]);
+        c
+    } else {
+        let mut c = Command::new("sudo");
+        c.args(["pacman", "-Rns", pkg_name]);
+        c
+    };
+
+    let status = cmd
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .context("Failed to execute pacman -Rns")?;
+
+    if !status.success() {
+        bail!("pacman -Rns failed for '{}'", pkg_name);
+    }
+
+    let _ = log_event("REMOVE", &format!("Removed package '{}'", pkg_name));
+    Ok(())
+}

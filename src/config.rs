@@ -1,0 +1,241 @@
+use anyhow::{bail, Context, Result};
+use chrono::Local;
+use nix::unistd::Uid;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::Command;
+
+pub const SHIN_CONF_PATH: &str = "/etc/shin.conf";
+pub const PACMAN_CONF_PATH: &str = "/etc/pacman.conf";
+pub const SHIN_LOG_PATH: &str = "/var/log/shin.log";
+pub const DEFAULT_SYNC_TTL_SECS: u64 = 6 * 3600;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShinConfig {
+    pub sync_ttl_secs: u64,
+    pub enabled_repos: Vec<String>,
+    pub priority: Vec<String>,
+    pub blackarch_prompted: bool,
+    pub chaotic_prompted: bool,
+}
+
+impl Default for ShinConfig {
+    fn default() -> Self {
+        Self {
+            sync_ttl_secs: DEFAULT_SYNC_TTL_SECS,
+            enabled_repos: detect_pacman_repos().unwrap_or_else(|_| {
+                vec![
+                    "core".to_string(),
+                    "extra".to_string(),
+                    "multilib".to_string(),
+                    "aur".to_string(),
+                ]
+            }),
+            priority: vec![
+                "arch".to_string(),
+                "chaotic-aur".to_string(),
+                "blackarch".to_string(),
+                "aur".to_string(),
+            ],
+            blackarch_prompted: false,
+            chaotic_prompted: false,
+        }
+    }
+}
+
+impl ShinConfig {
+    pub fn load() -> Result<Self> {
+        let mut cfg = if Path::new(SHIN_CONF_PATH).exists() {
+            let raw = fs::read_to_string(SHIN_CONF_PATH)
+                .with_context(|| format!("Failed to read {}", SHIN_CONF_PATH))?;
+            toml::from_str::<ShinConfig>(&raw)
+                .with_context(|| format!("Failed to parse {}", SHIN_CONF_PATH))?
+        } else {
+            let default_cfg = Self::default();
+            if Uid::effective().is_root() {
+                let _ = default_cfg.save();
+            }
+            default_cfg
+        };
+
+        cfg.sync_ttl_secs = DEFAULT_SYNC_TTL_SECS;
+        if let Ok(pacman_repos) = detect_pacman_repos() {
+            for repo in pacman_repos {
+                if !cfg.enabled_repos.contains(&repo) {
+                    cfg.enabled_repos.push(repo);
+                }
+            }
+        }
+        if !cfg.enabled_repos.iter().any(|r| r == "aur") {
+            cfg.enabled_repos.push("aur".to_string());
+        }
+
+        Ok(cfg)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let serialized = toml::to_string_pretty(self).context("Failed to serialize shin.conf")?;
+        write_root_file(SHIN_CONF_PATH, &serialized, false)
+    }
+
+    pub fn ensure_blackarch_enabled(&mut self) -> Result<bool> {
+        if has_pacman_repo("blackarch")? {
+            if !self.enabled_repos.iter().any(|r| r == "blackarch") {
+                self.enabled_repos.push("blackarch".to_string());
+            }
+            if !self.blackarch_prompted {
+                self.blackarch_prompted = true;
+                let _ = self.save();
+            }
+            return Ok(true);
+        }
+
+        if self.blackarch_prompted {
+            return Ok(false);
+        }
+
+        let accepted = prompt_yes_no("Enable BlackArch? [Y/n] ")?;
+        self.blackarch_prompted = true;
+
+        if !accepted {
+            let _ = self.save();
+            let _ = log_event("REPO", "User declined enabling BlackArch repository");
+            return Ok(false);
+        }
+
+        let block = "\n[blackarch]\nServer = https://www.mirrorservice.org/sites/blackarch.org/blackarch/$repo/os/$arch\n";
+        write_root_file(PACMAN_CONF_PATH, block, true)
+            .context("Failed to append [blackarch] to /etc/pacman.conf")?;
+
+        if !self.enabled_repos.iter().any(|r| r == "blackarch") {
+            self.enabled_repos.push("blackarch".to_string());
+        }
+        self.save()?;
+        let _ = log_event("REPO", "Enabled BlackArch repository in /etc/pacman.conf");
+        Ok(true)
+    }
+
+    pub fn ensure_chaotic_enabled(&mut self) -> Result<bool> {
+        if has_pacman_repo("chaotic-aur")? {
+            if !self.enabled_repos.iter().any(|r| r == "chaotic-aur") {
+                self.enabled_repos.push("chaotic-aur".to_string());
+            }
+            if !self.chaotic_prompted {
+                self.chaotic_prompted = true;
+                let _ = self.save();
+            }
+            return Ok(true);
+        }
+
+        if self.chaotic_prompted {
+            return Ok(false);
+        }
+
+        let accepted = prompt_yes_no("Enable Chaotic-AUR? [Y/n] ")?;
+        self.chaotic_prompted = true;
+
+        if !accepted {
+            let _ = self.save();
+            let _ = log_event("REPO", "User declined enabling Chaotic-AUR repository");
+            return Ok(false);
+        }
+
+        let block = "\n[chaotic-aur]\nInclude = /etc/pacman.d/chaotic-mirrorlist\n";
+        write_root_file(PACMAN_CONF_PATH, block, true)
+            .context("Failed to append [chaotic-aur] to /etc/pacman.conf")?;
+
+        if !self.enabled_repos.iter().any(|r| r == "chaotic-aur") {
+            self.enabled_repos.push("chaotic-aur".to_string());
+        }
+        self.save()?;
+        let _ = log_event("REPO", "Enabled Chaotic-AUR repository in /etc/pacman.conf");
+        Ok(true)
+    }
+}
+
+pub fn log_event(category: &str, message: &str) -> Result<()> {
+    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+    let line = format!("[{}] [{}] {}\n", timestamp, category, message);
+
+    if Uid::effective().is_root() {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(SHIN_LOG_PATH)
+            .with_context(|| format!("Failed to open {}", SHIN_LOG_PATH))?;
+        file.write_all(line.as_bytes())?;
+        Ok(())
+    } else {
+        write_root_file(SHIN_LOG_PATH, &line, true)
+    }
+}
+
+fn detect_pacman_repos() -> Result<Vec<String>> {
+    let content = fs::read_to_string(PACMAN_CONF_PATH)
+        .with_context(|| format!("Failed to read {}", PACMAN_CONF_PATH))?;
+    let mut repos = Vec::new();
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = &line[1..line.len() - 1];
+            if section != "options" && !section.is_empty() {
+                repos.push(section.to_string());
+            }
+        }
+    }
+    Ok(repos)
+}
+
+fn has_pacman_repo(repo_name: &str) -> Result<bool> {
+    let repos = detect_pacman_repos()?;
+    Ok(repos.iter().any(|r| r == repo_name))
+}
+
+fn prompt_yes_no(prompt: &str) -> Result<bool> {
+    print!("{}", prompt);
+    io::stdout().flush()?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let trimmed = input.trim();
+    Ok(trimmed.is_empty() || trimmed.eq_ignore_ascii_case("y") || trimmed.eq_ignore_ascii_case("yes"))
+}
+
+fn write_root_file(path: &str, content: &str, append: bool) -> Result<()> {
+    if Uid::effective().is_root() {
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true);
+        if append {
+            opts.append(true);
+        } else {
+            opts.truncate(true);
+        }
+        let mut file = opts
+            .open(path)
+            .with_context(|| format!("Failed to open {}", path))?;
+        file.write_all(content.as_bytes())?;
+        return Ok(());
+    }
+
+    let mut cmd = Command::new("sudo");
+    cmd.arg("tee");
+    if append {
+        cmd.arg("-a");
+    }
+    cmd.arg(path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("Failed to invoke sudo tee for {}", path))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(content.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        bail!("sudo tee failed writing to {}", path);
+    }
+    Ok(())
+}

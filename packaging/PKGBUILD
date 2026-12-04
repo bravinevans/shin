@@ -1,0 +1,38 @@
+# Maintainer: Bravin Evans <bravinevans1@gmail.com>
+pkgname=shin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Unified Arch, BlackArch, Chaotic-AUR, and AUR package manager helper"
+arch=('x86_64')
+url="https://github.com/bravinevans/shin"
+license=('MIT')
+depends=('pacman' 'git' 'sudo' 'openssl' 'base-devel')
+makedepends=('cargo')
+source=("${pkgname}::git+https://github.com/bravinevans/shin.git")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$srcdir/$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$srcdir/$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --release --locked
+}
+
+package() {
+    cd "$srcdir/$pkgname"
+    install -Dm755 target/release/shin "$pkgdir/usr/bin/shin"
+    if [ -f LICENSE ]; then
+        install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    fi
+    if [ -f README.md ]; then
+        install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    elif [ -f README ]; then
+        install -Dm644 README "$pkgdir/usr/share/doc/$pkgname/README"
+    fi
+}
