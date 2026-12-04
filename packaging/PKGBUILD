@@ -1,6 +1,6 @@
 # Maintainer: Bravin Evans <bravinevans1@gmail.com>
 pkgname=shin
-pkgver=1.0.0
+pkgver=1.1.2
 pkgrel=1
 pkgdesc="Unified Arch, BlackArch, Chaotic-AUR, and AUR package manager helper"
 arch=('x86_64')
