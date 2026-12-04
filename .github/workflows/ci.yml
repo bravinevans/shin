@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-and-lint:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install Rust and libalpm dependencies
+        run: |
+          pacman -Syu --noconfirm --needed rust pacman openssl pkgconf base-devel git
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Static Safety Audit
+        run: |
+          if grep -rnE -- '--force|--overwrite|--noconfirm|todo!|unimplemented!|panic!' src/; then
+            echo "Forbidden flag or panic macro detected!"
+            exit 1
+          fi
+
+      - name: Cargo Check
+        run: cargo check --locked
+
+      - name: Cargo Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings

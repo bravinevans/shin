@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use std::path::Path;
 
-pub const VERSION: &str = "1.1.2";
+pub const VERSION: &str = "1.1.3";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -22,7 +22,7 @@ pub const VERSION: &str = "1.1.2";
     override_usage = "shin [OPTIONS] [PKG]"
 )]
 struct Cli {
-    /// Sync / install package (combine with -s, -y/-u, -b, -c, -a)
+    /// Sync / install package (combine with -s, -y/-u, -b, --chaotic, -a, -c/-cc)
     #[arg(short = 'S', action = clap::ArgAction::Count)]
     sync_flag: u8,
 
@@ -39,12 +39,16 @@ struct Cli {
     sysupgrade: bool,
 
     /// Force BlackArch repository only (used as -Sb <pkg>)
-    #[arg(short = 'b')]
+    #[arg(short = 'b', long = "blackarch")]
     blackarch: bool,
 
-    /// Force Chaotic-AUR only (-Sc <pkg>) or clean caches (-Sc / -Scc without pkg)
-    #[arg(short = 'c', action = clap::ArgAction::Count)]
-    chaotic: u8,
+    /// Force Chaotic-AUR repository only (used as -S --chaotic <pkg>)
+    #[arg(long = "chaotic")]
+    chaotic: bool,
+
+    /// Clean build and pacman caches (-Sc for clean, -Scc for deep clean)
+    #[arg(short = 'c', long = "clean", action = clap::ArgAction::Count)]
+    clean: u8,
 
     /// Force AUR only (used as -Sa <pkg>, or with -Syu --aur for AUR upgrades)
     #[arg(short = 'a', long = "aur")]
@@ -79,7 +83,15 @@ pub fn parse_cli() -> Result<Command> {
     let cli = Cli::parse();
 
     if cli.remove {
-        if cli.sync_flag > 0 || cli.search || cli.refresh || cli.sysupgrade || cli.blackarch || cli.chaotic > 0 || cli.aur {
+        if cli.sync_flag > 0
+            || cli.search
+            || cli.refresh
+            || cli.sysupgrade
+            || cli.blackarch
+            || cli.chaotic
+            || cli.clean > 0
+            || cli.aur
+        {
             bail!("Invalid flag combination with -R");
         }
         let pkg = cli.pkg.context("Missing package name for -R <pkg>")?;
@@ -87,11 +99,11 @@ pub fn parse_cli() -> Result<Command> {
     }
 
     if cli.sync_flag == 0 {
-        bail!("Invalid command. Supported: -S <pkg>, -Ss <pkg>, -Syu, -Syu --aur, -Sb <pkg>, -Sc <pkg>, -Sa <pkg>, -R <pkg>, -Sc, -Scc");
+        bail!("Invalid command. Supported: -S <pkg>, -Ss <pkg>, -Syu, -Syu --aur, -Sb <pkg>, -S --chaotic <pkg>, -Sa <pkg>, -R <pkg>, -Sc, -Scc");
     }
 
     if cli.search {
-        if cli.refresh || cli.sysupgrade || cli.blackarch || cli.chaotic > 0 || cli.aur {
+        if cli.refresh || cli.sysupgrade || cli.blackarch || cli.chaotic || cli.clean > 0 || cli.aur {
             bail!("Invalid flag combination with -Ss");
         }
         let query = cli.pkg.context("Missing search query for -Ss <pkg>")?;
@@ -99,31 +111,37 @@ pub fn parse_cli() -> Result<Command> {
     }
 
     if cli.refresh || cli.sysupgrade {
-        if !(cli.refresh && cli.sysupgrade) || cli.blackarch || cli.chaotic > 0 || cli.pkg.is_some() {
+        if !(cli.refresh && cli.sysupgrade)
+            || cli.blackarch
+            || cli.chaotic
+            || cli.clean > 0
+            || cli.pkg.is_some()
+        {
             bail!("Use exact flag `shin -Syu` or `shin -Syu --aur` for full sync and upgrade");
         }
         return Ok(Command::SysUpgrade { aur: cli.aur });
     }
 
-    if cli.chaotic >= 2 {
-        if cli.chaotic > 2 || cli.pkg.is_some() || cli.search || cli.refresh || cli.sysupgrade || cli.blackarch || cli.aur {
-            bail!("Invalid flag combination with -Scc");
+    if cli.clean > 0 {
+        if cli.clean > 2 || cli.search || cli.refresh || cli.sysupgrade || cli.blackarch || cli.chaotic || cli.aur {
+            bail!("Invalid flag combination with -Sc / -Scc");
         }
-        return Ok(Command::Clean { deep: true });
+        if cli.pkg.is_some() {
+            bail!("`-Sc` and `-Scc` are strictly for cache cleaning. Use `shin -S --chaotic <pkg>` to install from Chaotic-AUR.");
+        }
+        return Ok(Command::Clean {
+            deep: cli.clean >= 2,
+        });
     }
 
-    if cli.chaotic == 1 && cli.pkg.is_none() && !cli.search && !cli.refresh && !cli.sysupgrade && !cli.blackarch && !cli.aur {
-        return Ok(Command::Clean { deep: false });
-    }
-
-    let mode_count = u8::from(cli.blackarch) + u8::from(cli.chaotic > 0) + u8::from(cli.aur);
+    let mode_count = u8::from(cli.blackarch) + u8::from(cli.chaotic) + u8::from(cli.aur);
     if mode_count > 1 {
-        bail!("Cannot combine -b, -c, and -a flags");
+        bail!("Cannot combine -b, --chaotic, and -a flags");
     }
 
     let target = if cli.blackarch {
         RepoTarget::BlackArch
-    } else if cli.chaotic > 0 {
+    } else if cli.chaotic {
         RepoTarget::ChaoticAur
     } else if cli.aur {
         RepoTarget::Aur

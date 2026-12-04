@@ -1,4 +1,4 @@
-# Engineering Report: `shin` (v1.0.0 – v1.1.2)
+# Engineering Report: `shin` (v1.0.0 – v1.1.3)
 
 **Project:** `shin` — Unified Arch Linux Package Manager Helper  
 **Author:** Bravin Evans (`bravinevans`)  
@@ -12,7 +12,7 @@
 `shin` eliminates repository fragmentation on Arch-based systems by uniting local `libalpm` sync databases (`core`, `extra`, `multilib`, `chaotic-aur`, `blackarch`) with the remote AUR RPC v5 JSON API under a single CLI interface.
 
 ### Module Responsibilities
-- **`src/main.rs`**: Parses Arch-style flags (`-S`, `-Ss`, `-Syu`, `-Syu --aur`, `-Sb`, `-Sc`, `-Sa`, `-R`, `-Scc`) via `clap` derive and orchestrates the lifecycle across modules.
+- **`src/main.rs`**: Parses Arch-style flags (`-S`, `-Ss`, `-Syu`, `-Syu --aur`, `-Sb`, `-S --chaotic`, `-Sa`, `-R`, `-Sc`, `-Scc`) via `clap` derive and orchestrates the lifecycle across modules.
 - **`src/config.rs`**: Manages `/etc/shin.conf` (TOML state) and inspects `/etc/pacman.conf`. Implements one-time interactive onboarding (`ensure_blackarch_enabled`, `ensure_chaotic_enabled`) and appends structured audit records to `/var/log/shin.log`.
 - **`src/sync.rs`**: Enforces the 6-hour (`21600s`) per-repository Time-To-Live (TTL) by inspecting filesystem modification timestamps (`mtime`) on `/var/lib/pacman/sync/<repo>.db`.
 - **`src/search.rs`**: Executes local `libalpm` database queries and asynchronous AUR RPC v5 HTTP requests concurrently via `tokio::join!`, deduplicating results by priority and `alpm::vercmp`.
@@ -26,13 +26,13 @@
 
 ## 2. Build & Verification Workflow
 
-1. **Scaffold & Dependency Verification (`v0.1.0`)**: Established the 7-module skeleton linked against system `libalpm` (`alpm = "4.0"`) and OpenSSL (`reqwest`).
+1. **Scaffold & Dependency Verification (`v0.1.0`)**: Established the initial module skeleton linked against system `libalpm` (`alpm = "4.0"`) and OpenSSL (`reqwest`).
 2. **Incremental Module Implementation**:
    - Wired `main.rs` + `config.rs` first to validate CLI flag parsing (`--help`) and `/etc/pacman.conf` section detection.
    - Implemented `sync.rs` and verified per-repo freshness checks (`core` synced when stale while fresh `extra` skipped network I/O).
    - Implemented `search.rs` and verified parallel search ranking (`extra/nmap` prioritized above `aur/nmap-git`).
-   - Implemented `trust.rs`, `resolve.rs`, and `install.rs`, stripped unused `thiserror` dependency to achieve zero compiler warnings, and installed the optimized release binary to `/usr/bin/shin` (`v1.0.0`).
-3. **Feature Expansion & Hardening (`v1.1.0` – `v1.1.2`)**: Added `shin -Syu --aur` (`aur_upgrade.rs`) and cache cleanup (`clean.rs`).
+   - Implemented `trust.rs`, `resolve.rs`, and `install.rs`, stripped unused `thiserror` dependency to achieve zero compiler warnings, and installed the optimized release binary (`v1.0.0`).
+3. **Feature Expansion, Hardening & Packaging (`v1.1.0` – `v1.1.3`)**: Added `shin -Syu --aur` (`aur_upgrade.rs`), cache cleanup (`clean.rs`), `makepkg` packaging (`shin 1.1.2-1` / `1.1.3-1`), and separated `--chaotic` from `-Sc` cache cleaning.
 
 ---
 
@@ -48,11 +48,15 @@
 
 ### Issue 3: Partial `download-*` Files Crashing `pacman -Sc` (`v1.1.1` -> `v1.1.2`)
 - **Problem**: Interrupting package downloads with `Ctrl+C` left 86 partial `download-*` temporary files/directories inside `/var/cache/pacman/pkg/`. When running `shin -Sc`, `pacman -Sc` failed with repeated `error: could not open file /var/cache/pacman/pkg/download-...: Error reading fd 8` and exited non-zero.
-- **Fix**: Updated `src/clean.rs` (`clean_partial_pacman_downloads`) to scan `/var/cache/pacman/pkg/` for entries prefixed with `download-` and remove them via `sudo rm -rf` before invoking `pacman -Sc` or `-Scc`. Additionally, `clean_caches()` now logs a clear warning instead of aborting if `pacman -Sc` exits non-zero after `~/.cache/shin/build` has already been cleaned.
+- **Fix**: Updated `src/clean.rs` (`clean_partial_pacman_downloads`) to scan `/var/cache/pacman/pkg/` for entries prefixed with `download-` and remove them via `sudo rm -rf` before invoking `pacman -Sc` or `-Scc`. Additionally, `clean_caches()` logs a warning instead of aborting if `pacman -Sc` exits non-zero after `~/.cache/shin/build` has already been cleaned.
 
-### Issue 4: Interactive Terminal Paste & CLI Flag Overloading (`-Sc <pkg>` vs `-Sc` / `-Scc`)
-- **Problem**: `-Sc` serves both as "Force Chaotic-AUR repository for `<pkg>`" and "Clean caches" when invoked with no package argument, while `-Scc` triggers deep cache cleanup.
-- **Fix**: Configured `#[arg(short = 'c', action = clap::ArgAction::Count)]` in `src/main.rs` so `-Scc` (`chaotic == 2`) routes to `Command::Clean { deep: true }`, `-Sc` with no `<pkg>` (`chaotic == 1 && pkg.is_none()`) routes to `Command::Clean { deep: false }`, and `-Sc <pkg>` routes to `Command::Install { pkg, target: RepoTarget::ChaoticAur }`.
+### Issue 4: LTO Symbol Stripping Conflict in Arch `makepkg` (`v1.1.2`)
+- **Problem**: Arch Linux enables `-flto=auto` globally in `/etc/makepkg.conf`, which can conflict with Rust `cdylib`/`staticlib` C-ABI bindings (`alpm-sys`).
+- **Fix**: Added `options=('!lto')` in `packaging/PKGBUILD`, producing a clean `shin 1.1.2-1` package tracked by `pacman`.
+
+### Issue 5: `-Sc` Flag Collision Between Chaotic-AUR and Cache Cleaning (`v1.1.2` -> `v1.1.3`)
+- **Problem**: Overloading `-Sc` to mean both "install from Chaotic-AUR" (with `<pkg>`) and "clean package cache" (without `<pkg>`) risked confusing Arch users accustomed to `pacman -Sc`.
+- **Fix**: Separated Chaotic-AUR targeting onto `--chaotic` (`shin -S --chaotic <pkg>`) and dedicated `-c` / `--clean` (`shin -Sc` and `shin -Scc`) strictly to cache cleanup, rejecting positional `<pkg>` arguments when `-Sc` is passed.
 
 ---
 
@@ -62,4 +66,4 @@ Before every release build, `src/` is audited to guarantee zero unsafe bypass fl
 ```bash
 grep -rnE -- '--force|--overwrite|--noconfirm|todo!|unimplemented!|panic!' src/
 ```
-- **Result (`v1.1.2`)**: `0` matches across all 9 source modules.
+- **Result (`v1.1.3`)**: `0` matches across all 9 source modules.

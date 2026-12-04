@@ -133,7 +133,7 @@ async fn fetch_aur_pkgbuild(pkg_name: &str) -> Result<String> {
         pkg_name
     );
     let client = reqwest::Client::builder()
-        .user_agent("shin/1.1.1")
+        .user_agent("shin/1.1.3")
         .build()
         .context("Failed to create HTTP client for PKGBUILD fetch")?;
     let resp = client
