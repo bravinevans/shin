@@ -7,7 +7,13 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const SHIN_CONF_PATH: &str = "/etc/shin.conf";
-pub const PACMAN_CONF_PATH: &str = "/etc/pacman.conf";
+pub fn pacman_conf_path() -> String {
+    std::env::var("SHIN_PACMAN_CONF").unwrap_or_else(|_| "/etc/pacman.conf".to_string())
+}
+
+pub fn pacman_sync_dir() -> String {
+    std::env::var("SHIN_SYNC_DIR").unwrap_or_else(|_| "/var/lib/pacman/sync".to_string())
+}
 pub const SHIN_LOG_PATH: &str = "/var/log/shin.log";
 pub const DEFAULT_SYNC_TTL_SECS: u64 = 6 * 3600;
 
@@ -105,7 +111,7 @@ impl ShinConfig {
         }
 
         let block = "\n[blackarch]\nServer = https://www.mirrorservice.org/sites/blackarch.org/blackarch/$repo/os/$arch\n";
-        write_root_file(PACMAN_CONF_PATH, block, true)
+        write_root_file(&pacman_conf_path(), block, true)
             .context("Failed to append [blackarch] to /etc/pacman.conf")?;
 
         if !self.enabled_repos.iter().any(|r| r == "blackarch") {
@@ -142,7 +148,7 @@ impl ShinConfig {
         }
 
         let block = "\n[chaotic-aur]\nInclude = /etc/pacman.d/chaotic-mirrorlist\n";
-        write_root_file(PACMAN_CONF_PATH, block, true)
+        write_root_file(&pacman_conf_path(), block, true)
             .context("Failed to append [chaotic-aur] to /etc/pacman.conf")?;
 
         if !self.enabled_repos.iter().any(|r| r == "chaotic-aur") {
@@ -172,8 +178,8 @@ pub fn log_event(category: &str, message: &str) -> Result<()> {
 }
 
 fn detect_pacman_repos() -> Result<Vec<String>> {
-    let content = fs::read_to_string(PACMAN_CONF_PATH)
-        .with_context(|| format!("Failed to read {}", PACMAN_CONF_PATH))?;
+    let content = fs::read_to_string(&pacman_conf_path())
+        .with_context(|| format!("Failed to read {}", pacman_conf_path()))?;
     let mut repos = Vec::new();
     for raw_line in content.lines() {
         let line = raw_line.trim();

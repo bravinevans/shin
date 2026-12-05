@@ -1,4 +1,4 @@
-use crate::config::{log_event, ShinConfig, PACMAN_CONF_PATH};
+use crate::config::{log_event, pacman_conf_path, pacman_sync_dir, ShinConfig};
 use anyhow::{bail, Context, Result};
 use nix::unistd::Uid;
 use std::fs;
@@ -6,10 +6,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-pub const PACMAN_SYNC_DIR: &str = "/var/lib/pacman/sync";
-
 pub fn is_repo_stale(repo: &str, ttl_secs: u64) -> Result<bool> {
-    let db_path = Path::new(PACMAN_SYNC_DIR).join(format!("{}.db", repo));
+    let db_path = Path::new(&pacman_sync_dir()).join(format!("{}.db", repo));
     if !db_path.exists() {
         return Ok(true);
     }
@@ -40,9 +38,29 @@ pub fn lazy_sync_repo(repo: &str, cfg: &ShinConfig) -> Result<()> {
     println!("shin: syncing {}...", repo);
 
     let single_repo_conf = build_single_repo_pacman_conf(repo)?;
-    let tmp_conf_path = format!("/tmp/shin-sync-{}.conf", repo);
-    fs::write(&tmp_conf_path, single_repo_conf)
+
+    // Symlink-safe temp file: O_EXCL create + unpredictable suffix + 0600 perms.
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_conf_path = format!(
+        "/tmp/shin-sync-{}-{}-{}.conf",
+        repo,
+        std::process::id(),
+        nonce
+    );
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp_conf_path)
+        .with_context(|| format!("Failed to create temporary config {}", tmp_conf_path))?;
+    f.write_all(single_repo_conf.as_bytes())
         .with_context(|| format!("Failed to write temporary config {}", tmp_conf_path))?;
+    drop(f);
 
     let status = run_pacman(&["-Sy", "--config", &tmp_conf_path]);
     let _ = fs::remove_file(&tmp_conf_path);
@@ -93,8 +111,8 @@ fn run_pacman(args: &[&str]) -> Result<std::process::ExitStatus> {
 }
 
 fn build_single_repo_pacman_conf(target_repo: &str) -> Result<String> {
-    let raw = fs::read_to_string(PACMAN_CONF_PATH)
-        .with_context(|| format!("Failed to read {}", PACMAN_CONF_PATH))?;
+    let raw = fs::read_to_string(&pacman_conf_path())
+        .with_context(|| format!("Failed to read {}", pacman_conf_path()))?;
 
     let mut out = String::new();
     let mut current_section = String::new();
@@ -124,7 +142,7 @@ fn build_single_repo_pacman_conf(target_repo: &str) -> Result<String> {
         bail!(
             "Repository '[{}]' not found in {}",
             target_repo,
-            PACMAN_CONF_PATH
+            pacman_conf_path()
         );
     }
 
