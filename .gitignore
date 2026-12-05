@@ -4,3 +4,8 @@ packaging/pkg/
 packaging/src/
 packaging/*.pkg.tar*
 packaging/shin/
+/target
+/packaging/*.pkg.tar.zst
+/packaging/*.pkg.tar.zst.sha256
+/packaging/shin/
+/packaging/src/
