@@ -217,7 +217,7 @@ pub fn audit_pkgbuild(content: &str) -> Vec<SecurityFinding> {
             .any(|p| lower.contains(p));
         let has_quoted_skip = lower.contains("'skip'") || lower.contains(r#""skip""#);
         let standalone_skip = {
-            let stripped = line.trim_end_matches(|c: char| c == ',' || c == ')' || c == ';');
+            let stripped = line.trim_end_matches([',', ')', ';']);
             stripped == "'SKIP'" || stripped == r#""SKIP""#
                 || stripped == "'skip'" || stripped == r#""skip""#
         };
