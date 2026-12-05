@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Install build dependencies and GitHub CLI
         run: |
-          pacman -Syu --noconfirm --needed rust pacman openssl pkgconf base-devel git sudo github-cli
+          pacman -Syu --noconfirm --needed rust rust-clippy rustfmt pacman openssl pkgconf base-devel git sudo github-cli
 
       - name: Checkout tagged commit
         uses: actions/checkout@v4
