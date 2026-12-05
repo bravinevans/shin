@@ -8,6 +8,16 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub fn aur_build_dir(pkg_name: &str) -> Result<PathBuf> {
+    // Defensive: reject names that could escape the cache directory.
+    if pkg_name.is_empty()
+        || pkg_name == "."
+        || pkg_name == ".."
+        || pkg_name.starts_with('.')
+        || pkg_name.contains('/')
+        || pkg_name.contains('\\')
+    {
+        bail!("Invalid AUR package name: {:?}", pkg_name);
+    }
     let home = crate::config::home_dir()?;
     let dir = PathBuf::from(home)
         .join(".cache")
@@ -54,14 +64,13 @@ pub fn build_and_install_aur(pkg_name: &str, skip_review: bool) -> Result<()> {
         bail!("Refusing to build AUR package '{}' as root. Run shin as a normal user.", pkg_name);
     }
 
-    if !skip_review && !review_aur_pkgbuild(pkg_name, "", None)? {
-        println!("Aborted: PKGBUILD review rejected for '{}'.", pkg_name);
-        return Ok(());
-    }
-
     let build_dir = aur_build_dir(pkg_name)?;
     let git_dir = build_dir.join(".git");
+    let pkgbuild_path = build_dir.join("PKGBUILD");
     let repo_url = format!("https://aur.archlinux.org/{}.git", pkg_name);
+
+    // Snapshot old PKGBUILD before pull/clone for diff display.
+    let old_pkgbuild = fs::read_to_string(&pkgbuild_path).ok();
 
     if git_dir.exists() {
         println!("shin: updating cached AUR repo in {}...", build_dir.display());
@@ -91,6 +100,18 @@ pub fn build_and_install_aur(pkg_name: &str, skip_review: bool) -> Result<()> {
             .context("Failed to execute git clone for AUR repository")?;
         if !status.success() {
             bail!("git clone failed for AUR package '{}'", pkg_name);
+        }
+    }
+
+    // Review the LOCAL PKGBUILD makepkg will execute — kills the cgit/clone TOCTOU.
+    if !skip_review {
+        let local_pkgbuild = fs::read_to_string(&pkgbuild_path).with_context(|| {
+            format!("Failed to read local PKGBUILD at {}", pkgbuild_path.display())
+        })?;
+        let cached_for_diff = old_pkgbuild.as_deref().unwrap_or("");
+        if !review_aur_pkgbuild(pkg_name, &local_pkgbuild, Some(cached_for_diff))? {
+            println!("Aborted: PKGBUILD review rejected for '{}'.", pkg_name);
+            return Ok(());
         }
     }
 

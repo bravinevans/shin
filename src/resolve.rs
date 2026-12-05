@@ -78,6 +78,22 @@ pub fn build_install_plan(
     })
 }
 
+/// Find an installed package by name OR by `provides=()`.
+/// Returns the first match: a direct name hit wins over a provider hit.
+fn find_provider<'a>(localdb: &'a alpm::Db, name: &str) -> Option<&'a alpm::Package> {
+    if let Ok(p) = localdb.pkg(name) {
+        return Some(p);
+    }
+    for p in localdb.pkgs() {
+        for prov in p.provides() {
+            if prov.name() == name {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 fn detect_candidate_conflict(handle: &Alpm, cand: &PackageCandidate) -> Option<ConflictDetail> {
     let localdb = handle.localdb();
 
@@ -98,7 +114,7 @@ fn detect_candidate_conflict(handle: &Alpm, cand: &PackageCandidate) -> Option<C
         if conf_name == cand.name {
             continue;
         }
-        if let Ok(installed) = localdb.pkg(conf_name) {
+        if let Some(installed) = find_provider(localdb, conf_name) {
             let required_by: Vec<String> = installed
                 .required_by()
                 .iter()
@@ -115,7 +131,7 @@ fn detect_candidate_conflict(handle: &Alpm, cand: &PackageCandidate) -> Option<C
 
     for dep in sync_pkg.depends() {
         let dep_name = dep.name();
-        if let Ok(installed) = localdb.pkg(dep_name) {
+        if let Some(installed) = find_provider(localdb, dep_name) {
             let inst_ver = installed.version().as_str();
             let violated = match (dep.depmod(), dep.version()) {
                 (DepMod::Eq, Some(req_v)) => compare_versions(inst_ver, req_v.as_str()) != Ordering::Equal,

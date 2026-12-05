@@ -1,13 +1,9 @@
 use crate::config::log_event;
 use crate::install::build_and_install_aur;
 use crate::search::{compare_versions, search_aur_rpc};
-use crate::trust::audit_pkgbuild;
 use alpm::Alpm;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::cmp::Ordering;
-use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
 
 pub fn get_aur_installed_packages(handle: &Alpm) -> Vec<(String, String)> {
     let localdb = handle.localdb();
@@ -59,44 +55,16 @@ pub async fn upgrade_aur_packages(updates: Vec<(String, String, String)>) -> Res
     }
 
     for (pkg, old_ver, new_ver) in updates {
-        let old_pkgbuild = read_cached_pkgbuild(&pkg);
-        let new_pkgbuild = fetch_aur_pkgbuild(&pkg).await?;
-
-        println!("============================================================");
-        if let Some(ref old_content) = old_pkgbuild {
-            println!("shin: PKGBUILD DIFF for '{}' ({} -> {})", pkg, old_ver, new_ver);
-            println!("============================================================");
-            print_diff(old_content, &new_pkgbuild);
-        } else {
-            println!("shin: FULL PKGBUILD for '{}' ({} -> {})", pkg, old_ver, new_ver);
-            println!("============================================================");
-            println!("{}", new_pkgbuild);
-        }
-        println!("============================================================");
-
-        let findings = audit_pkgbuild(&new_pkgbuild);
-        if !findings.is_empty() {
-            println!("WARNING: Suspicious patterns detected in PKGBUILD for '{}':", pkg);
-            for f in &findings {
-                println!("  [{}] {}", f.severity, f.message);
-            }
-            println!("============================================================");
-        }
-
-        let prompt = format!("AUR upgrade: {} {} -> {}. Continue? [y/N] ", pkg, old_ver, new_ver);
-        if !prompt_yes_no_default_no(&prompt)? {
-            println!("shin: skipped AUR upgrade for '{}'.", pkg);
-            let _ = log_event(
-                "AUR_UPGRADE_SKIP",
-                &format!("Skipped AUR upgrade '{}' ({} -> {})", pkg, old_ver, new_ver),
-            );
-            continue;
-        }
-
-        build_and_install_aur(&pkg, true)?;
+        println!(
+            "shin: upgrading AUR package '{}' ({} -> {})",
+            pkg, old_ver, new_ver
+        );
+        // build_and_install_aur reviews the LOCAL PKGBUILD (post clone/pull)
+        // and audits it, eliminating the cgit-vs-clone TOCTOU race.
+        build_and_install_aur(&pkg, false)?;
         let _ = log_event(
             "AUR_UPGRADE",
-            &format!("Upgraded AUR package '{}' ({} -> {})", pkg, old_ver, new_ver),
+            &format!("Upgrade workflow completed for '{}' ({} -> {})", pkg, old_ver, new_ver),
         );
     }
 
@@ -115,64 +83,3 @@ pub async fn run_aur_upgrade(handle: &Alpm) -> Result<()> {
     upgrade_aur_packages(updates).await
 }
 
-fn read_cached_pkgbuild(pkg_name: &str) -> Option<String> {
-    let home = crate::config::home_dir().ok()?;
-    let path = PathBuf::from(home)
-        .join(".cache")
-        .join("shin")
-        .join("build")
-        .join(pkg_name)
-        .join("PKGBUILD");
-    fs::read_to_string(path).ok()
-}
-
-async fn fetch_aur_pkgbuild(pkg_name: &str) -> Result<String> {
-    let url = format!(
-        "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h={}",
-        pkg_name
-    );
-    let client = reqwest::Client::builder()
-        .user_agent("shin/1.1.3")
-        .build()
-        .context("Failed to create HTTP client for PKGBUILD fetch")?;
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .with_context(|| format!("Failed to fetch PKGBUILD from {}", url))?
-        .error_for_status()
-        .with_context(|| format!("AUR returned error fetching PKGBUILD for '{}'", pkg_name))?;
-    resp.text()
-        .await
-        .context("Failed to decode PKGBUILD response body")
-}
-
-fn print_diff(old: &str, new: &str) {
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-
-    if old_lines == new_lines {
-        println!("(No changes in PKGBUILD since cached build)");
-        return;
-    }
-
-    for line in &old_lines {
-        if !new_lines.contains(line) {
-            println!("- {}", line);
-        }
-    }
-    for line in &new_lines {
-        if !old_lines.contains(line) {
-            println!("+ {}", line);
-        }
-    }
-}
-
-fn prompt_yes_no_default_no(prompt: &str) -> Result<bool> {
-    print!("{}", prompt);
-    io::stdout().flush()?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    let trimmed = input.trim();
-    Ok(trimmed.eq_ignore_ascii_case("y") || trimmed.eq_ignore_ascii_case("yes"))
-}

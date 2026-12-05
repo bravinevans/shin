@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use std::path::Path;
 
-pub const VERSION: &str = "1.1.3";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser, Debug)]
 #[command(
@@ -225,13 +225,10 @@ async fn main() -> Result<()> {
                 .next()
                 .with_context(|| format!("Package '{}' not found in requested repositories", pkg))?;
 
-            if chosen.source == search::RepoSource::Aur {
-                let approved = trust::review_aur_pkgbuild(&chosen.name, "", None)?;
-                if !approved {
-                    println!("Aborted: PKGBUILD review rejected for '{}'.", chosen.name);
-                    return Ok(());
-                }
-            } else {
+            // AUR PKGBUILD review runs inside build_and_install_aur against the
+            // local clone (kills the cgit/clone TOCTOU). Binary repos need only
+            // the keyring check here.
+            if chosen.source != search::RepoSource::Aur {
                 let cache_pkg_path = Path::new("/var/cache/pacman/pkg");
                 trust::verify_binary_signature(&chosen.repo_name, cache_pkg_path)?;
             }

@@ -178,7 +178,7 @@ pub fn log_event(category: &str, message: &str) -> Result<()> {
 }
 
 fn detect_pacman_repos() -> Result<Vec<String>> {
-    let content = fs::read_to_string(&pacman_conf_path())
+    let content = fs::read_to_string(pacman_conf_path())
         .with_context(|| format!("Failed to read {}", pacman_conf_path()))?;
     let mut repos = Vec::new();
     for raw_line in content.lines() {

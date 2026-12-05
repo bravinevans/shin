@@ -92,7 +92,7 @@ pub fn search_alpm_dbs(handle: &Alpm, query: &str, exact: bool) -> Result<Vec<Pa
 
 pub async fn search_aur_rpc(query: &str, exact: bool) -> Result<Vec<PackageCandidate>> {
     let client = reqwest::Client::builder()
-        .user_agent("shin/0.1.0")
+        .user_agent(concat!("shin/", env!("CARGO_PKG_VERSION")))
         .build()
         .context("Failed to build HTTP client for AUR RPC")?;
 

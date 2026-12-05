@@ -111,7 +111,7 @@ fn run_pacman(args: &[&str]) -> Result<std::process::ExitStatus> {
 }
 
 fn build_single_repo_pacman_conf(target_repo: &str) -> Result<String> {
-    let raw = fs::read_to_string(&pacman_conf_path())
+    let raw = fs::read_to_string(pacman_conf_path())
         .with_context(|| format!("Failed to read {}", pacman_conf_path()))?;
 
     let mut out = String::new();

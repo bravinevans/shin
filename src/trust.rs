@@ -243,7 +243,11 @@ pub fn review_aur_pkgbuild(
         None
     };
 
-    let previous = cached_pkgbuild.or(disk_cached.as_deref());
+    let previous = match cached_pkgbuild {
+        Some("") => None,
+        Some(s) => Some(s),
+        None => disk_cached.as_deref(),
+    };
 
     println!("============================================================");
     if let Some(old) = previous {
