@@ -207,6 +207,29 @@ pub fn audit_pkgbuild(content: &str) -> Vec<SecurityFinding> {
                 message: format!("Line {}: root deletion with --no-preserve-root: `{}`", line_no, line),
             });
         }
+
+        // sha256sums=('SKIP') disables source integrity. Legit for -git/-svn VCS
+        // packages (source changes every build), but for tarball sources it means
+        // the tarball is fetched and used with zero integrity check. Also catches
+        // the multi-line array form where 'SKIP' appears alone on a line.
+        let is_sum_line = ["sha256sums=", "sha512sums=", "sha1sums=", "md5sums=", "b2sums="]
+            .iter()
+            .any(|p| lower.contains(p));
+        let has_quoted_skip = lower.contains("'skip'") || lower.contains(r#""skip""#);
+        let standalone_skip = {
+            let stripped = line.trim_end_matches(|c: char| c == ',' || c == ')' || c == ';');
+            stripped == "'SKIP'" || stripped == r#""SKIP""#
+                || stripped == "'skip'" || stripped == r#""skip""#
+        };
+        if (is_sum_line && has_quoted_skip) || standalone_skip {
+            findings.push(SecurityFinding {
+                severity: "MEDIUM".to_string(),
+                message: format!(
+                    "Line {}: source integrity disabled via SKIP (common for VCS -git/-svn packages; verify it is intentional): `{}`",
+                    line_no, line
+                ),
+            });
+        }
     }
 
     findings
@@ -515,5 +538,17 @@ package() { make DESTDIR=\"$pkgdir\" install; }\n";
     #[test]
     fn eval_word_boundary() {
         assert!(!audit_pkgbuild("note=retrieval").iter().any(|x| x.message.contains("dynamic code")));
+    }
+
+    #[test]
+    fn detects_sha256sums_skip() {
+        let f = audit_pkgbuild("sha256sums=('SKIP')");
+        assert!(f.iter().any(|x| x.severity == "MEDIUM" && x.message.contains("SKIP")));
+    }
+
+    #[test]
+    fn ignores_legitimate_sha256sum() {
+        let f = audit_pkgbuild("sha256sums=('abc123def456')");
+        assert!(!f.iter().any(|x| x.message.contains("SKIP")));
     }
 }
