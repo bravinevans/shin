@@ -67,3 +67,62 @@ Before every release build, `src/` is audited to guarantee zero unsafe bypass fl
 grep -rnE -- '--force|--overwrite|--noconfirm|todo!|unimplemented!|panic!' src/
 ```
 - **Result (`v1.1.3`)**: `0` matches across all 9 source modules.
+
+## v1.1.3 Hardening Log (2026-12-05)
+
+Post-release hardening pass. All changes are committed on `main` and validated by `cargo test` (22 unit tests), `cargo clippy --all-targets -- -D warnings`, and the GitHub Actions `check-and-lint` job.
+
+### Security fixes
+
+**PKGBUILD review TOCTOU eliminated (`install.rs`, `aur_upgrade.rs`).**  
+Prior to this fix, `review_aur_pkgbuild` fetched the PKGBUILD from AUR's `cgit` endpoint *before* the `git clone` / `git pull`. `makepkg` then executed the locally-cloned PKGBUILD — a different file if the AUR repository changed between fetch and clone. A malicious contributor with push access to the AUR repository (or a compromised mirror) could therefore have delivered arbitrary code to a user who had reviewed a benign PKGBUILD. Fixed by moving the review to the local `PKGBUILD` after `git pull`, and passing the pre-pull content as the diff baseline.
+
+**Symlink attack on `/tmp/shin-sync-*.conf` (`sync.rs`).**  
+The ephemeral single-repo `pacman` config was written with `fs::write` at a predictable path (`/tmp/shin-sync-{repo}.conf`) and then passed to `sudo pacman --config`. An unprivileged local attacker could pre-create that path as a symlink to a root-writable file (e.g. `/etc/sudoers.d/evil`). Fixed by opening with `OpenOptions::new().create_new(true).mode(0o600)` — `O_EXCL | O_CREAT`, mode 0600 — appending a `(pid, nanos)` nonce to the filename, and unlinking after use.
+
+**Path traversal in `aur_build_dir` (`install.rs`).**  
+`pkg_name` was used directly in a path join against `~/.cache/shin/build/`. A malicious AUR RPC response containing a name like `../foo` would have escaped the cache directory. Fixed by rejecting empty names, `.`, `..`, names starting with `.`, and names containing `/` or `\\`.
+
+**Missing `provides()` detection in conflict resolution (`resolve.rs`).**  
+`detect_candidate_conflict` walked `conflicts()` and `depends()` against the local database via `localdb.pkg(name)` only. A package that `provides=('foo')` — a legitimate installable substitute — was not detected as satisfying a `depends=('foo')` from the incoming candidate. Fixed by adding `find_provider()`, which falls back to scanning `localdb.pkgs()` and matching `provides()` entries.
+
+**Fifteen-pattern PKGBUILD static audit.**  
+`audit_pkgbuild` grew from 9 to 15 distinct pattern rules. New rules cover standalone `eval`, `LD_PRELOAD=`, setuid/setgid installs (`install -m 4755`, `chmod 4755`, `chmod u+s`), world-writable modes (`chmod 777`, `chmod a+rwx`), `tar --absolute-names`, `rm --no-preserve-root`, and `sha256sums=('SKIP')`. The last is surfaced as `MEDIUM` (not `HIGH`) because VCS packages legitimately use `SKIP` — the message names the ambiguity explicitly so the user can decide.
+
+**Panic removed on missing `$HOME` in `review_aur_pkgbuild`.**  
+Previously: `std::env::var("HOME").expect(...)`. Now: graceful `Option` chain that falls back to showing the full PKGBUILD if the cached-diff lookup cannot be performed. A trust function should not panic.
+
+### CI fixes
+
+**`rust-clippy` and `rustfmt` are not Arch packages.**  
+`pacman -Syu --noconfirm --needed rust rust-clippy rustfmt` failed because `rust-clippy` does not exist in `extra`, and `rustfmt` is a virtual package (`rust` and `rustup` both provide it), which drops `--noconfirm` into a provider prompt. Fixed by installing `rustup` and running `rustup default stable` + `rustup component add clippy rustfmt` in both `ci.yml` and `release.yml`, then adding `$HOME/.cargo/bin` to `$GITHUB_PATH`. As a corollary, prior to this fix the `Cargo Clippy` CI step had **never actually run** — the linter was not installed. This was the first push on which the CI's clippy gate was enforced.
+
+**`actions/checkout@v4` → `@v5`.**  
+Kills the Node.js 20 deprecation annotation GitHub emits against `checkout@v4`.
+
+### Hygiene
+
+- `.gitignore` gained `/target`, `/packaging/*.pkg.tar.zst*`, `/packaging/shin/`, `/packaging/src/`. Previously-committed build artifacts and nested git repositories were untracked.
+- `Cargo.toml`: added `rust-version = "1.80"`, switched `reqwest` from default `native-tls` to `rustls-tls`, trimmed `tokio` from `features = ["full"]` to `["rt-multi-thread", "macros", "process", "fs", "time"]`, and set `[profile.release] { lto = "thin", codegen-units = 16, strip = "symbols" }`. The prior `codegen-units = 1` caused OOM kills during `cargo build --release` on modest hardware.
+- `rust-toolchain.toml` pins `channel = "stable"` with `clippy` and `rustfmt` components so local and CI toolchains stay in sync.
+- `VERSION` in `main.rs` derives from `env!("CARGO_PKG_VERSION")`; all `User-Agent` strings likewise. No hand-maintained version strings remain.
+- `sync_ttl_secs` in `/etc/shin.conf` was previously silently overwritten by `DEFAULT_SYNC_TTL_SECS` on every load. The overwrite was removed; the field now behaves as declared.
+- `SHIN_CONF` and `SHIN_LOG` are now overridable, alongside the pre-existing `SHIN_SUDO`, `SHIN_ROOT`, `SHIN_DBPATH`, `SHIN_PACMAN_CONF`, and `SHIN_SYNC_DIR`. All path-returning constants in `config.rs` were converted to `fn() -> String` with a single env-var lookup.
+- `$HOME` lookups in `install.rs`, `clean.rs`, and `aur_upgrade.rs` now route through `config::home_dir()`. That function fails loudly on unset `$HOME` instead of falling back to `/tmp`.
+
+### Test coverage
+
+`cargo test` previously reported `0 passed`. It now reports `22 passed`, covering every `audit_pkgbuild` rule — including negative cases like `note=retrieval` for the `eval` word-boundary check, `sha256sums=('abc123')` for the SKIP rule, and commented/blank-line skips.
+
+### End-to-end validation
+
+The release binary was tested against the live AUR on 2026-12-05:
+
+- `shin --help` — all 9 flags rendered, version string correct.
+- `shin -Ss firefox` — synced `core` and `extra` in isolation, then listed `repo/name version` + description for all matches.
+- `shin -Sa yay-git` — cloned the AUR repo, displayed the full PKGBUILD, correctly flagged `[MEDIUM] Line 24: source integrity disabled via SKIP`, and prompted `Continue with AUR build? [y/N]` (default N).
+
+### Known limitations
+
+- **ABI fragility on the prebuilt `.pkg.tar.zst` release asset.** The binary dynamically links `libalpm.so.16`, `libssl.so.4`, `libgpgme.so.45`, and `libcurl.so.4`. A `pacman` or `openssl` SONAME bump will break previously-published binaries. **The AUR PKGBUILD remains the recommended install path** — a source build links against the user's current libraries.
+- **`lazy_sync_repo` still shells out to `sudo pacman -Sy`.** This is by design (we do not call `alpm_trans_*` under a different user's credentials), but it means the first `-Ss` / `-S` / `-Syu` after a 6-hour window will prompt for `sudo` even for pure-search operations.

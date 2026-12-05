@@ -125,3 +125,23 @@ shin --help
    - Never passes `--force`, `--overwrite`, or `--noconfirm` to AUR builds or package installs.
    - Audits every AUR `PKGBUILD` for high-risk shell patterns (`curl | sh`, `wget | bash`, `rm -rf /`, `base64 -d | eval`, `mkfs`, `dd if=`, `sudo`, `systemctl`) and displays either the full `PKGBUILD` (first install) or line diff (upgrade) before prompting `[y/N]`.
    - Builds AUR packages strictly as an unprivileged user inside `~/.cache/shin/build/<pkg>`.
+
+## Environment Variables
+
+All paths and privilege-escalation commands can be overridden for testing, `pacman --root` installs, `doas`/`run0`/`sudo-rs` users, or non-default filesystem layouts. Defaults preserve upstream `pacman` behavior on stock Arch.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SHIN_SUDO` | `sudo` | Privilege-escalation binary (`doas`, `run0`, `sudo-rs`, ...) |
+| `SHIN_ROOT` | `/` | pacman `RootDir` for `libalpm` |
+| `SHIN_DBPATH` | `/var/lib/pacman` | pacman `DBPath` for `libalpm` |
+| `SHIN_PACMAN_CONF` | `/etc/pacman.conf` | pacman config file |
+| `SHIN_SYNC_DIR` | `/var/lib/pacman/sync` | Sync database directory |
+| `SHIN_CONF` | `/etc/shin.conf` | `shin` persistent TOML state |
+| `SHIN_LOG` | `/var/log/shin.log` | `shin` structured audit log |
+
+Example — use `doas` and target a chroot at `/mnt/arch`:
+
+```bash
+SHIN_SUDO=doas SHIN_ROOT=/mnt/arch SHIN_DBPATH=/mnt/arch/var/lib/pacman shin -S firefox
+```
