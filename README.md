@@ -36,7 +36,7 @@ flowchart TD
 shin/
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml          # Arch Linux CI workflow (cargo check, clippy, safety audit)
+│       ├── ci.yml          # Arch Linux CI workflow (cargo check, clippy -D warnings, cargo test, safety audit)
 │       └── release.yml     # Automated Arch .pkg.tar.zst build & GitHub Release on v* tags
 ├── Cargo.toml              # Rust dependencies (alpm, tokio, reqwest, clap, nix, serde, toml)
 ├── Cargo.lock              # Locked dependency graph for reproducible builds
@@ -123,7 +123,7 @@ shin --help
 3. **Lazy Per-Repo Sync (6-Hour TTL)**: Checks the `mtime` of `/var/lib/pacman/sync/<repo>.db`. Databases fresher than 6 hours (`21600s`) skip network sync; stale repos sync individually via an isolated config. Only `-Syu` triggers a global refresh.
 4. **Zero-Blind-Trust Security**:
    - Never passes `--force`, `--overwrite`, or `--noconfirm` to AUR builds or package installs.
-   - Audits every AUR `PKGBUILD` for high-risk shell patterns (`curl | sh`, `wget | bash`, `rm -rf /`, `base64 -d | eval`, `mkfs`, `dd if=`, `sudo`, `systemctl`) and displays either the full `PKGBUILD` (first install) or line diff (upgrade) before prompting `[y/N]`.
+   - Audits every AUR `PKGBUILD` for 15 distinct high-risk patterns (`curl/wget | bash`, `curl install -dm /usr/bin`, `rm -rf /`, `rm --no-preserve-root`, `base64 -d | eval`, standalone `eval`, `mkfs`/`dd`, `sudo`, `systemctl`, `chmod +x`, `chmod 777`, `LD_PRELOAD=`, setuid/setgid installs, `tar --absolute-names`, and `sha256sums=("SKIP")`) against the **local** cloned `PKGBUILD` (post `git pull` — eliminates the cgit-vs-clone TOCTOU), and displays either the full `PKGBUILD` (first install) or line diff (upgrade) before prompting `[y/N]`.
    - Builds AUR packages strictly as an unprivileged user inside `~/.cache/shin/build/<pkg>`.
 
 ## Environment Variables
