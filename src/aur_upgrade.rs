@@ -5,7 +5,6 @@ use crate::trust::audit_pkgbuild;
 use alpm::Alpm;
 use anyhow::{Context, Result};
 use std::cmp::Ordering;
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -117,7 +116,7 @@ pub async fn run_aur_upgrade(handle: &Alpm) -> Result<()> {
 }
 
 fn read_cached_pkgbuild(pkg_name: &str) -> Option<String> {
-    let home = env::var("HOME").ok()?;
+    let home = crate::config::home_dir().ok()?;
     let path = PathBuf::from(home)
         .join(".cache")
         .join("shin")

@@ -1,7 +1,6 @@
 use crate::config::log_event;
 use anyhow::{Context, Result};
 use nix::unistd::Uid;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -100,7 +99,7 @@ fn clean_partial_pacman_downloads() {
 }
 
 fn clear_shin_build_cache() -> Result<()> {
-    let home = env::var("HOME").context("HOME environment variable is not set")?;
+    let home = crate::config::home_dir()?;
     let build_root = PathBuf::from(home).join(".cache").join("shin").join("build");
 
     if !build_root.exists() {

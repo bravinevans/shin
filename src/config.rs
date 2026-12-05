@@ -254,3 +254,8 @@ pub fn pacman_root() -> String {
 pub fn pacman_dbpath() -> String {
     std::env::var("SHIN_DBPATH").unwrap_or_else(|_| "/var/lib/pacman".to_string())
 }
+
+/// Resolve $HOME, failing loudly if unset (no silent fallback).
+pub fn home_dir() -> anyhow::Result<String> {
+    std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME is not set"))
+}

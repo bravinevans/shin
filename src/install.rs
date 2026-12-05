@@ -3,13 +3,12 @@ use crate::resolve::InstallPlan;
 use crate::trust::review_aur_pkgbuild;
 use anyhow::{bail, Context, Result};
 use nix::unistd::Uid;
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub fn aur_build_dir(pkg_name: &str) -> Result<PathBuf> {
-    let home = env::var("HOME").context("HOME environment variable is not set")?;
+    let home = crate::config::home_dir()?;
     let dir = PathBuf::from(home)
         .join(".cache")
         .join("shin")
