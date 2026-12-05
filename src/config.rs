@@ -6,7 +6,14 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-pub const SHIN_CONF_PATH: &str = "/etc/shin.conf";
+pub fn shin_conf_path() -> String {
+    std::env::var("SHIN_CONF").unwrap_or_else(|_| "/etc/shin.conf".to_string())
+}
+
+pub fn shin_log_path() -> String {
+    std::env::var("SHIN_LOG").unwrap_or_else(|_| "/var/log/shin.log".to_string())
+}
+
 pub fn pacman_conf_path() -> String {
     std::env::var("SHIN_PACMAN_CONF").unwrap_or_else(|_| "/etc/pacman.conf".to_string())
 }
@@ -14,7 +21,6 @@ pub fn pacman_conf_path() -> String {
 pub fn pacman_sync_dir() -> String {
     std::env::var("SHIN_SYNC_DIR").unwrap_or_else(|_| "/var/lib/pacman/sync".to_string())
 }
-pub const SHIN_LOG_PATH: &str = "/var/log/shin.log";
 pub const DEFAULT_SYNC_TTL_SECS: u64 = 6 * 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,11 +58,11 @@ impl Default for ShinConfig {
 
 impl ShinConfig {
     pub fn load() -> Result<Self> {
-        let mut cfg = if Path::new(SHIN_CONF_PATH).exists() {
-            let raw = fs::read_to_string(SHIN_CONF_PATH)
-                .with_context(|| format!("Failed to read {}", SHIN_CONF_PATH))?;
+        let mut cfg = if Path::new(&shin_conf_path()).exists() {
+            let raw = fs::read_to_string(shin_conf_path())
+                .with_context(|| format!("Failed to read {}", shin_conf_path()))?;
             toml::from_str::<ShinConfig>(&raw)
-                .with_context(|| format!("Failed to parse {}", SHIN_CONF_PATH))?
+                .with_context(|| format!("Failed to parse {}", shin_conf_path()))?
         } else {
             let default_cfg = Self::default();
             if Uid::effective().is_root() {
@@ -65,7 +71,6 @@ impl ShinConfig {
             default_cfg
         };
 
-        cfg.sync_ttl_secs = DEFAULT_SYNC_TTL_SECS;
         if let Ok(pacman_repos) = detect_pacman_repos() {
             for repo in pacman_repos {
                 if !cfg.enabled_repos.contains(&repo) {
@@ -82,7 +87,7 @@ impl ShinConfig {
 
     pub fn save(&self) -> Result<()> {
         let serialized = toml::to_string_pretty(self).context("Failed to serialize shin.conf")?;
-        write_root_file(SHIN_CONF_PATH, &serialized, false)
+        write_root_file(&shin_conf_path(), &serialized, false)
     }
 
     pub fn ensure_blackarch_enabled(&mut self) -> Result<bool> {
@@ -168,12 +173,12 @@ pub fn log_event(category: &str, message: &str) -> Result<()> {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(SHIN_LOG_PATH)
-            .with_context(|| format!("Failed to open {}", SHIN_LOG_PATH))?;
+            .open(shin_log_path())
+            .with_context(|| format!("Failed to open {}", shin_log_path()))?;
         file.write_all(line.as_bytes())?;
         Ok(())
     } else {
-        write_root_file(SHIN_LOG_PATH, &line, true)
+        write_root_file(&shin_log_path(), &line, true)
     }
 }
 
