@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Command;
 
 pub const SHIN_CONF_PATH: &str = "/etc/shin.conf";
 pub const PACMAN_CONF_PATH: &str = "/etc/pacman.conf";
@@ -218,7 +217,7 @@ fn write_root_file(path: &str, content: &str, append: bool) -> Result<()> {
         return Ok(());
     }
 
-    let mut cmd = Command::new("sudo");
+    let mut cmd = crate::config::sudo_cmd();
     cmd.arg("tee");
     if append {
         cmd.arg("-a");
@@ -238,4 +237,20 @@ fn write_root_file(path: &str, content: &str, append: bool) -> Result<()> {
         bail!("sudo tee failed writing to {}", path);
     }
     Ok(())
+}
+
+/// Env-overridable sudo command (set $SHIN_SUDO for doas/run0/sudo-rs).
+pub fn sudo_cmd() -> std::process::Command {
+    let bin = std::env::var("SHIN_SUDO").unwrap_or_else(|_| "sudo".to_string());
+    std::process::Command::new(bin)
+}
+
+/// Env-overridable pacman RootDir.
+pub fn pacman_root() -> String {
+    std::env::var("SHIN_ROOT").unwrap_or_else(|_| "/".to_string())
+}
+
+/// Env-overridable pacman DBPath.
+pub fn pacman_dbpath() -> String {
+    std::env::var("SHIN_DBPATH").unwrap_or_else(|_| "/var/lib/pacman".to_string())
 }

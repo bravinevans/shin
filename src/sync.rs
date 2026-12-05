@@ -80,7 +80,7 @@ fn run_pacman(args: &[&str]) -> Result<std::process::ExitStatus> {
         c.args(args);
         c
     } else {
-        let mut c = Command::new("sudo");
+        let mut c = crate::config::sudo_cmd();
         c.arg("pacman").args(args);
         c
     };

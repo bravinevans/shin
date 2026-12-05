@@ -30,7 +30,7 @@ pub fn install_binary_packages(pkgs: &[String]) -> Result<()> {
         c.arg("-S").args(pkgs);
         c
     } else {
-        let mut c = Command::new("sudo");
+        let mut c = crate::config::sudo_cmd();
         c.arg("pacman").arg("-S").args(pkgs);
         c
     };
@@ -140,7 +140,7 @@ pub fn remove_package(pkg_name: &str) -> Result<()> {
         c.args(["-Rns", pkg_name]);
         c
     } else {
-        let mut c = Command::new("sudo");
+        let mut c = crate::config::sudo_cmd();
         c.args(["pacman", "-Rns", pkg_name]);
         c
     };

@@ -178,7 +178,7 @@ pub fn review_aur_pkgbuild(
     };
 
     let disk_cached = if cached_pkgbuild.is_none() {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        let home = std::env::var("HOME").expect("HOME must be set for trust verification");
         let cached_path = Path::new(&home)
             .join(".cache/shin/build")
             .join(pkg_name)
@@ -276,7 +276,7 @@ fn run_pacman_key(args: &[&str]) -> Result<()> {
         c.args(args);
         c
     } else {
-        let mut c = Command::new("sudo");
+        let mut c = crate::config::sudo_cmd();
         c.arg("pacman-key").args(args);
         c
     };

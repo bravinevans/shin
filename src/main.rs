@@ -154,8 +154,8 @@ pub fn parse_cli() -> Result<Command> {
 }
 
 fn init_alpm(cfg: &config::ShinConfig) -> Result<Alpm> {
-    let handle = Alpm::new("/", "/var/lib/pacman")
-        .context("Failed to initialize libalpm handle at /var/lib/pacman")?;
+    let handle = Alpm::new(crate::config::pacman_root(), crate::config::pacman_dbpath())
+        .context("Failed to initialize libalpm handle")?;
     for repo in &cfg.enabled_repos {
         if repo != "aur" {
             let _ = handle.register_syncdb(repo.as_str(), alpm::SigLevel::USE_DEFAULT);

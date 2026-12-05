@@ -18,7 +18,7 @@ pub fn clean_caches(deep: bool) -> Result<()> {
         c.arg(pacman_flag);
         c
     } else {
-        let mut c = Command::new("sudo");
+        let mut c = crate::config::sudo_cmd();
         c.args(["pacman", pacman_flag]);
         c
     };
@@ -86,7 +86,7 @@ fn clean_partial_pacman_downloads() {
             }
         }
     } else {
-        let mut cmd = Command::new("sudo");
+        let mut cmd = crate::config::sudo_cmd();
         cmd.args(["rm", "-rf"]);
         for path in &partials {
             cmd.arg(path);
