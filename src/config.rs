@@ -99,6 +99,7 @@ impl ShinConfig {
                 self.blackarch_prompted = true;
                 let _ = self.save();
             }
+            crate::trust::bootstrap_repo_keyring("blackarch")?;
             return Ok(true);
         }
 
@@ -123,6 +124,7 @@ impl ShinConfig {
             self.enabled_repos.push("blackarch".to_string());
         }
         self.save()?;
+        crate::trust::bootstrap_repo_keyring("blackarch")?;
         let _ = log_event("REPO", "Enabled BlackArch repository in /etc/pacman.conf");
         Ok(true)
     }
@@ -136,6 +138,7 @@ impl ShinConfig {
                 self.chaotic_prompted = true;
                 let _ = self.save();
             }
+            crate::trust::bootstrap_repo_keyring("chaotic-aur")?;
             return Ok(true);
         }
 
@@ -160,6 +163,7 @@ impl ShinConfig {
             self.enabled_repos.push("chaotic-aur".to_string());
         }
         self.save()?;
+        crate::trust::bootstrap_repo_keyring("chaotic-aur")?;
         let _ = log_event("REPO", "Enabled Chaotic-AUR repository in /etc/pacman.conf");
         Ok(true)
     }

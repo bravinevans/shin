@@ -91,6 +91,63 @@ fn has_word(haystack: &str, needle: &str) -> bool {
         .any(|tok| tok == needle)
 }
 
+/// Bootstrap the GPG keyring for a repo before first sync. Checks if the
+/// keyring package is installed; if not, imports the master key, installs the
+/// keyring package from the repo's official URL, and populates.
+pub fn bootstrap_repo_keyring(repo: &str) -> Result<()> {
+    let (keyring_pkg, master_key, urls, populate_name) = match repo {
+        "blackarch" => (
+            "blackarch-keyring",
+            "4345771566D76038C7FEB43863EC0ADBEA87E4E3",
+            vec!["https://blackarch.org/keyring/blackarch-keyring.pkg.tar.zst"],
+            "blackarch",
+        ),
+        "chaotic-aur" => (
+            "chaotic-keyring",
+            "3056513887B78AEB",
+            vec![
+                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst",
+                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst",
+            ],
+            "chaotic-aur",
+        ),
+        _ => return Ok(()),
+    };
+    if let Ok(out) = Command::new("pacman").args(["-Q", keyring_pkg]).output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    let _ = log_event("KEYRING", &format!("Bootstrapping {} keyring (master key {})", repo, master_key));
+    run_pacman_key(&["--recv-key", master_key, "--keyserver", "keyserver.ubuntu.com"])?;
+    run_pacman_key(&["--lsign-key", master_key])?;
+    for url in urls {
+        let mut cmd = if Uid::effective().is_root() {
+            let mut c = Command::new("pacman");
+            c.args(["-U", url]);
+            c
+        } else {
+            let mut c = crate::config::sudo_cmd();
+            c.args(["pacman", "-U", url]);
+            c
+        };
+        let status = cmd
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .with_context(|| format!("Failed to install {}", url))?;
+        if !status.success() {
+            bail!("Failed to install {}", url);
+        }
+    }
+    if let Err(e) = run_pacman_key(&["--populate", populate_name]) {
+        let _ = log_event("KEYRING", &format!("Populate {} non-fatal: {}", populate_name, e));
+    }
+    let _ = log_event("KEYRING", &format!("{} keyring bootstrapped", repo));
+    Ok(())
+}
+
 pub fn audit_pkgbuild(content: &str) -> Vec<SecurityFinding> {
     let mut findings = Vec::new();
 
