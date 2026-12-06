@@ -56,7 +56,7 @@ pub fn verify_binary_signature(repo: &str, pkg_path: &Path) -> Result<()> {
 
     let repo_key_id = match repo {
         "chaotic-aur" => Some(("Chaotic-AUR", "3056513887B78AEB")),
-        "blackarch" => Some(("BlackArch", "4345771566D76038C7FEB43863EC0ADBEA87E4E3")),
+        "blackarch" => Some(("BlackArch", "7533BAFE69A25079")),
         _ => None,
     };
 
@@ -76,7 +76,7 @@ pub fn verify_binary_signature(repo: &str, pkg_path: &Path) -> Result<()> {
             }
 
             println!("shin: importing and locally signing {} key {}...", label, key_id);
-            run_pacman_key(&["--recv-key", key_id, "--keyserver", "keyserver.ubuntu.com"])?;
+            run_pacman_key(&["--recv-key", key_id, "--keyserver", "hkps://keyserver.ubuntu.com"])?;
             run_pacman_key(&["--lsign-key", key_id])?;
             let _ = log_event("KEY", &format!("Imported and lsigned {} key {}", label, key_id));
         }
@@ -94,23 +94,13 @@ fn has_word(haystack: &str, needle: &str) -> bool {
 /// Bootstrap the GPG keyring for a repo before first sync. Checks if the
 /// keyring package is installed; if not, imports the master key, installs the
 /// keyring package from the repo's official URL, and populates.
+/// Bootstrap the GPG keyring for a repo before first sync.
+/// Imports + locally signs the repo's master signing key, then installs
+/// the keyring package from the already-configured repo and populates.
 pub fn bootstrap_repo_keyring(repo: &str) -> Result<()> {
-    let (keyring_pkg, master_key, urls, populate_name) = match repo {
-        "blackarch" => (
-            "blackarch-keyring",
-            "4345771566D76038C7FEB43863EC0ADBEA87E4E3",
-            vec!["https://blackarch.org/keyring/blackarch-keyring.pkg.tar.zst"],
-            "blackarch",
-        ),
-        "chaotic-aur" => (
-            "chaotic-keyring",
-            "3056513887B78AEB",
-            vec![
-                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst",
-                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst",
-            ],
-            "chaotic-aur",
-        ),
+    let (keyring_pkg, master_key, populate_name) = match repo {
+        "blackarch" => ("blackarch-keyring", "7533BAFE69A25079", "blackarch"),
+        "chaotic-aur" => ("chaotic-keyring", "3056513887B78AEB", "chaotic-aur"),
         _ => return Ok(()),
     };
     if let Ok(out) = Command::new("pacman").args(["-Q", keyring_pkg]).output() {
@@ -118,31 +108,55 @@ pub fn bootstrap_repo_keyring(repo: &str) -> Result<()> {
             return Ok(());
         }
     }
-    let _ = log_event("KEYRING", &format!("Bootstrapping {} keyring (master key {})", repo, master_key));
-    run_pacman_key(&["--recv-key", master_key, "--keyserver", "keyserver.ubuntu.com"])?;
-    run_pacman_key(&["--lsign-key", master_key])?;
-    for url in urls {
-        let mut cmd = if Uid::effective().is_root() {
-            let mut c = Command::new("pacman");
-            c.args(["-U", url]);
-            c
-        } else {
-            let mut c = crate::config::sudo_cmd();
-            c.args(["pacman", "-U", url]);
-            c
-        };
-        let status = cmd
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .with_context(|| format!("Failed to install {}", url))?;
-        if !status.success() {
-            bail!("Failed to install {}", url);
+    let _ = log_event(
+        "KEYRING",
+        &format!("Bootstrapping {} keyring (master key {})", repo, master_key),
+    );
+
+    // BlackArch/Chaotic use older SHA-1 signatures; GnuPG 2.4 rejects them by default.
+    {
+        use std::io::Write;
+        let gpg_conf = "/etc/pacman.d/gnupg/gpg.conf";
+        let cur = fs::read_to_string(gpg_conf).unwrap_or_default();
+        if !cur.contains("allow-weak-key-signatures") {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(gpg_conf)
+                .with_context(|| format!("Failed to open {}", gpg_conf))?;
+            f.write_all(b"allow-weak-key-signatures\n")
+                .with_context(|| format!("Failed to write {}", gpg_conf))?;
         }
     }
+
+    run_pacman_key(&["--recv-key", master_key, "--keyserver", "hkps://keyserver.ubuntu.com"])?;
+    run_pacman_key(&["--lsign-key", master_key])?;
+
+    // Install the keyring package from the repo. The repo entry must already
+    // be in pacman.conf — ensure_*_enabled adds it before calling us.
+    let mut cmd = if Uid::effective().is_root() {
+        let mut c = Command::new("pacman");
+        c.args(["-Sy", keyring_pkg]);
+        c
+    } else {
+        let mut c = crate::config::sudo_cmd();
+        c.args(["pacman", "-Sy", keyring_pkg]);
+        c
+    };
+    let status = cmd
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .with_context(|| format!("Failed to install {} from repo", keyring_pkg))?;
+    if !status.success() {
+        bail!("Failed to install {} from repo", keyring_pkg);
+    }
+
     if let Err(e) = run_pacman_key(&["--populate", populate_name]) {
-        let _ = log_event("KEYRING", &format!("Populate {} non-fatal: {}", populate_name, e));
+        let _ = log_event(
+            "KEYRING",
+            &format!("Populate {} non-fatal: {}", populate_name, e),
+        );
     }
     let _ = log_event("KEYRING", &format!("{} keyring bootstrapped", repo));
     Ok(())
