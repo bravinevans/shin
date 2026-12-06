@@ -223,7 +223,13 @@ async fn main() -> Result<()> {
             let chosen = candidates
                 .into_iter()
                 .next()
-                .with_context(|| format!("Package '{}' not found in requested repositories", pkg))?;
+                .with_context(|| {
+                    format!(
+                        "Package '{}' not found in the requested repositories. \
+                         Try `shin -Ss {}` to search across all enabled repositories.",
+                        pkg, pkg
+                    )
+                })?;
 
             // AUR PKGBUILD review runs inside build_and_install_aur against the
             // local clone (kills the cgit/clone TOCTOU). Binary repos need only

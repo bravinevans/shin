@@ -52,7 +52,21 @@ pub fn install_binary_packages(pkgs: &[String]) -> Result<()> {
         .context("Failed to execute pacman -S")?;
 
     if !status.success() {
-        bail!("pacman -S failed for packages: {}", pkgs.join(", "));
+        use std::os::unix::process::ExitStatusExt;
+        // SIGINT (Ctrl-C) is not a failure — the user interrupted intentionally.
+        if status.signal() == Some(2) {
+            let _ = log_event(
+                "INSTALL",
+                &format!("User interrupted pacman -S for: {}", pkgs.join(", ")),
+            );
+            return Ok(());
+        }
+        let code = status.code().unwrap_or(-1);
+        bail!(
+            "pacman -S exited {} for packages: {}. This is expected if you declined the install prompt; check the output above.",
+            code,
+            pkgs.join(", ")
+        );
     }
 
     let _ = log_event("INSTALL", &format!("Installed binary packages: {}", pkgs.join(", ")));

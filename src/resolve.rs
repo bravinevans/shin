@@ -79,15 +79,21 @@ pub fn build_install_plan(
 }
 
 /// Find an installed package by name OR by `provides=()`.
-/// Returns the first match: a direct name hit wins over a provider hit.
-fn find_provider<'a>(localdb: &'a alpm::Db, name: &str) -> Option<&'a alpm::Package> {
+/// Returns (package, provided_version_if_via_provides).
+/// `None` in the version slot means either a direct package match (use package
+/// version) or a provides without a declared version (unverifiable — defer to pacman).
+fn find_provider<'a>(
+    localdb: &'a alpm::Db,
+    name: &str,
+) -> Option<(&'a alpm::Package, Option<String>)> {
     if let Ok(p) = localdb.pkg(name) {
-        return Some(p);
+        return Some((p, None));
     }
     for p in localdb.pkgs() {
         for prov in p.provides() {
             if prov.name() == name {
-                return Some(p);
+                let v = prov.version().map(|v| v.as_str().to_string());
+                return Some((p, v));
             }
         }
     }
@@ -114,7 +120,7 @@ fn detect_candidate_conflict(handle: &Alpm, cand: &PackageCandidate) -> Option<C
         if conf_name == cand.name {
             continue;
         }
-        if let Some(installed) = find_provider(localdb, conf_name) {
+        if let Some((installed, _)) = find_provider(localdb, conf_name) {
             let required_by: Vec<String> = installed
                 .required_by()
                 .iter()
@@ -131,8 +137,16 @@ fn detect_candidate_conflict(handle: &Alpm, cand: &PackageCandidate) -> Option<C
 
     for dep in sync_pkg.depends() {
         let dep_name = dep.name();
-        if let Some(installed) = find_provider(localdb, dep_name) {
-            let inst_ver = installed.version().as_str();
+        if let Some((installed, provided_ver)) = find_provider(localdb, dep_name) {
+            // For soname deps (e.g. `libpcap.so=1-64`) compare against the
+            // version the provider DECLARES in provides=(), not the provider's
+            // own package version. Direct name matches use package version;
+            // unversioned provides defer to pacman at install time.
+            let inst_ver: &str = match provided_ver {
+                Some(ref v) => v.as_str(),
+                None if installed.name() == dep_name => installed.version().as_str(),
+                None => continue,
+            };
             let violated = match (dep.depmod(), dep.version()) {
                 (DepMod::Eq, Some(req_v)) => compare_versions(inst_ver, req_v.as_str()) != Ordering::Equal,
                 (DepMod::Ge, Some(req_v)) => compare_versions(inst_ver, req_v.as_str()) == Ordering::Less,
