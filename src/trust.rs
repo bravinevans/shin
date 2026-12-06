@@ -115,16 +115,10 @@ pub fn bootstrap_repo_keyring(repo: &str) -> Result<()> {
 
     // BlackArch/Chaotic use older SHA-1 signatures; GnuPG 2.4 rejects them by default.
     {
-        use std::io::Write;
         let gpg_conf = "/etc/pacman.d/gnupg/gpg.conf";
         let cur = fs::read_to_string(gpg_conf).unwrap_or_default();
         if !cur.contains("allow-weak-key-signatures") {
-            let mut f = std::fs::OpenOptions::new()
-                .append(true)
-                .open(gpg_conf)
-                .with_context(|| format!("Failed to open {}", gpg_conf))?;
-            f.write_all(b"allow-weak-key-signatures\n")
-                .with_context(|| format!("Failed to write {}", gpg_conf))?;
+            crate::config::write_root_file(gpg_conf, "allow-weak-key-signatures\n", true)?;
         }
     }
 

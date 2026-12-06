@@ -116,7 +116,7 @@ impl ShinConfig {
             return Ok(false);
         }
 
-        let block = "\n[blackarch]\nServer = https://www.mirrorservice.org/sites/blackarch.org/blackarch/$repo/os/$arch\n";
+        let block = "\n[blackarch]\nServer = https://www.blackarch.org/blackarch/$repo/os/$arch\n";
         write_root_file(&pacman_conf_path(), block, true)
             .context("Failed to append [blackarch] to /etc/pacman.conf")?;
 
@@ -216,7 +216,7 @@ fn prompt_yes_no(prompt: &str) -> Result<bool> {
     Ok(trimmed.is_empty() || trimmed.eq_ignore_ascii_case("y") || trimmed.eq_ignore_ascii_case("yes"))
 }
 
-fn write_root_file(path: &str, content: &str, append: bool) -> Result<()> {
+pub(crate) fn write_root_file(path: &str, content: &str, append: bool) -> Result<()> {
     if Uid::effective().is_root() {
         let mut opts = OpenOptions::new();
         opts.create(true).write(true);
